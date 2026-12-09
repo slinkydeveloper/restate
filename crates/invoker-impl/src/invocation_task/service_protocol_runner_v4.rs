@@ -81,6 +81,7 @@ use crate::invocation_task::{
 use crate::metric_definitions::{
     INVOKER_CLIENT_REQUESTS, INVOKER_RECEIVED_BYTES, INVOKER_SENT_BYTES,
 };
+use crate::request_claims::RequestClaims;
 use crate::{Notification, shortcircuit};
 
 ///  Provides the value of the invocation id
@@ -801,6 +802,14 @@ where
         )
         .await?;
 
+        // Since V8, the features this runtime supports and has enabled.
+        let mut features = vec![];
+        if self.service_protocol_version >= ServiceProtocolVersion::V8
+            && self.invocation_task.request_claims_signer.is_some()
+        {
+            features.push(proto::Feature::RequestClaims);
+        }
+
         let start_message = if self.service_protocol_version >= ServiceProtocolVersion::V7 {
             Message::new_start_message(
                 Bytes::copy_from_slice(&self.invocation_task.invocation_id.to_bytes()),
@@ -818,6 +827,7 @@ where
                 self.invocation_task.invocation_target.scope(),
                 &self.invocation_task.limit_key,
                 self.invocation_task.idempotency_key.as_ref(),
+                &features,
             )
         } else {
             Message::new_start_message(
@@ -837,11 +847,29 @@ where
                 None,
                 &LimitKey::None,
                 None,
+                &[],
             )
         };
 
         // Send the invoke frame with the merged state lease
         self.write_with_lease(http_stream_tx, start_message, state_lease)
+    }
+
+    /// Signs the request claims of this invocation into a fresh JWT.
+    fn sign_request_claims(&self) -> Result<String, String> {
+        // E.g. the SDK sent the command even if the feature wasn't listed in the start message.
+        let Some(signer) = &self.invocation_task.request_claims_signer else {
+            return Err("request claims are not enabled".to_owned());
+        };
+        let invocation_target = &self.invocation_task.invocation_target;
+        signer
+            .sign(&RequestClaims {
+                invocation_id: &self.invocation_task.invocation_id.to_string(),
+                service: invocation_target.service_name(),
+                handler: invocation_target.handler_name(),
+                key: invocation_target.key().map(|key| key.as_ref()),
+            })
+            .map_err(|err| err.to_string())
     }
 
     fn write_entry_with_lease(
@@ -1047,7 +1075,8 @@ where
             // These we are only supposed to send from the runtime
             m @ Message::CommandAck(_)
             | m @ Message::ProposeRunCompletionAck(_)
-            | m @ Message::GetStateEphemeralNotification(_) => {
+            | m @ Message::GetStateEphemeralNotification(_)
+            | m @ Message::GetRequestClaimsEphemeralNotification(_) => {
                 TerminalLoopState::Failed(InvokerError::UnexpectedMessageV4(m.ty()))
             }
             Message::GetStateEphemeralCommand(command) => {
@@ -1091,6 +1120,36 @@ where
                         value
                     ),
                     lease,
+                ));
+
+                TerminalLoopState::Continue(())
+            }
+            Message::GetRequestClaimsEphemeralCommand(command) => {
+                // Answered right here, like GetStateEphemeralCommand.
+                let Some(http_stream_tx) = http_stream_tx else {
+                    // The request stream is closed already, so we can't answer anymore:
+                    // the SDK will notice the request stream closed and will fail the attempt on its own.
+                    debug!(
+                        "Ignoring GetRequestClaimsEphemeralCommandMessage, the request stream is closed"
+                    );
+                    return TerminalLoopState::Continue(());
+                };
+
+                let result = self.sign_request_claims().map_err(|message| {
+                    debug!("Failed to sign the request claims: {message}");
+                    proto::Failure {
+                        code: 500,
+                        message,
+                        metadata: vec![],
+                    }
+                });
+
+                shortcircuit!(self.write(
+                    http_stream_tx,
+                    Message::new_get_request_claims_ephemeral_notification(
+                        command.ephemeral_completion_id,
+                        result
+                    ),
                 ));
 
                 TerminalLoopState::Continue(())
@@ -1992,6 +2051,7 @@ mod tests {
                 AssumeRoleCacheMode::None,
             )
             .unwrap(),
+            None,
             InvocationId::mock_generate(&invocation_target),
             FencingToken::default(),
             invocation_target,

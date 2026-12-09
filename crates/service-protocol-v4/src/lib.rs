@@ -37,6 +37,8 @@ pub mod proto {
         ProposeRunCompletionAckMessage,
         GetStateEphemeralCommandMessage,
         GetStateEphemeralNotificationMessage,
+        GetRequestClaimsEphemeralCommandMessage,
+        GetRequestClaimsEphemeralNotificationMessage,
         CallCommandMessage,
         OneWayCallCommandMessage,
         AwaitingOnMessage,

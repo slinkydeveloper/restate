@@ -8266,6 +8266,8 @@ name = "restate-invoker-impl"
 version = "1.8.2-rc.2"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "bytestring",
  "chrono",
@@ -8280,8 +8282,10 @@ dependencies = [
  "itertools 0.15.0",
  "metrics",
  "opentelemetry",
+ "pem 4.0.0",
  "pin-project-lite",
  "prost",
+ "restate-clock",
  "restate-core",
  "restate-errors",
  "restate-futures-util",
@@ -8299,6 +8303,7 @@ dependencies = [
  "restate-worker-api",
  "restate-workspace-hack",
  "serde",
+ "serde_json",
  "test-log",
  "thiserror 2.0.20",
  "tokio",

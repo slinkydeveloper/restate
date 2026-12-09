@@ -14,6 +14,7 @@ mod input_command;
 mod invocation_state_machine;
 mod invocation_task;
 mod metric_definitions;
+mod request_claims;
 mod state_machine_manager;
 mod status_store;
 
@@ -38,7 +39,9 @@ use restate_errors::warn_it;
 use restate_memory::{ByteCount, LocalMemoryPool, MemoryLease, OutOfMemoryKind};
 use restate_service_client::{AssumeRoleCacheMode, ServiceClient};
 use restate_types::clock::RoughTimestamp;
-use restate_types::config::{Configuration, InvokerOptions, ServiceClientOptions};
+use restate_types::config::{
+    Configuration, InvokerOptions, RequestClaimsOptions, ServiceClientOptions,
+};
 use restate_types::deployment::PinnedDeployment;
 use restate_types::identifiers::PartitionId;
 use restate_types::identifiers::{DeploymentId, InvocationId, WithPartitionKey};
@@ -78,6 +81,7 @@ use crate::metric_definitions::{
     INVOKER_INVOCATION_TASKS, TASK_OP_COMPLETED, TASK_OP_FAILED, TASK_OP_STARTED,
     TASK_OP_SUSPENDED,
 };
+use crate::request_claims::RequestClaimsSigner;
 use crate::status_store::InvocationStatusStore;
 
 use self::input_command::VQueueInvokeCommand;
@@ -160,6 +164,7 @@ where
 
 struct DefaultInvocationTaskRunner<Schemas> {
     client: ServiceClient,
+    request_claims_signer: Option<Arc<RequestClaimsSigner>>,
     schemas: Live<Schemas>,
     action_token_bucket: Option<TokenBucket>,
     allow_protocol_v8: bool,
@@ -190,6 +195,7 @@ where
             "invocation-task",
             InvocationTask::new(
                 self.client.clone(),
+                self.request_claims_signer.clone(),
                 invocation_id,
                 fencing_token,
                 invocation_target,
@@ -278,6 +284,7 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
         sender: mpsc::Sender<FencedEffect>,
         schemas: Live<Schemas>,
         client: ServiceClient,
+        request_claims_signer: Option<RequestClaimsSigner>,
         action_token_bucket: Option<TokenBucket>,
     ) -> Service<StorageReader, Schemas>
     where
@@ -298,6 +305,7 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
                 task_outputs: Default::default(),
                 invocation_task_runner: DefaultInvocationTaskRunner {
                     client,
+                    request_claims_signer: request_claims_signer.map(Arc::new),
                     schemas: Live::clone(&schemas),
                     action_token_bucket,
                     allow_protocol_v8: Configuration::pinned()
@@ -327,6 +335,7 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
         storage_reader: StorageReader,
         sender: mpsc::Sender<FencedEffect>,
         service_client_options: &ServiceClientOptions,
+        request_claims_options: Option<&RequestClaimsOptions>,
         schemas: Live<Schemas>,
         action_token_bucket: Option<TokenBucket>,
     ) -> Result<Service<StorageReader, Schemas>, BuildError>
@@ -337,6 +346,9 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
         metric_definitions::describe_metrics();
         let client =
             ServiceClient::from_options(service_client_options, AssumeRoleCacheMode::Unbounded)?;
+        let request_claims_signer = request_claims_options
+            .map(RequestClaimsSigner::from_options)
+            .transpose()?;
 
         Ok(Service::new(
             invoker_id,
@@ -345,6 +357,7 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
             sender,
             schemas,
             client,
+            request_claims_signer,
             action_token_bucket,
         ))
     }
@@ -354,6 +367,7 @@ impl<StorageReader, Schemas> Service<StorageReader, Schemas> {
 #[error("failed building the invoker service: {0}")]
 pub enum BuildError {
     ServiceClient(#[from] restate_service_client::BuildError),
+    RequestClaims(#[from] request_claims::RequestClaimsKeyError),
 }
 
 impl<IR, Schemas> Service<IR, Schemas>
@@ -2144,6 +2158,7 @@ mod tests {
                 AssumeRoleCacheMode::None,
             )
             .unwrap(),
+            None,
             None,
         );
 

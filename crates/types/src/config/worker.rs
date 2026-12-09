@@ -633,6 +633,15 @@ pub struct InvokerOptions {
     #[serde(flatten)]
     pub service_client: ServiceClientOptions,
 
+    /// # Request claims
+    ///
+    /// Lets handlers request a fresh JWT, signed by Restate, carrying claims about the running
+    /// invocation. Unset by default, in which case handlers can't request claims.
+    ///
+    /// Since v1.8.2
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_claims: Option<RequestClaimsOptions>,
+
     /// # Maximum awaited future nesting depth
     ///
     /// The maximum nesting depth allowed for the futures (promises) an invocation
@@ -794,6 +803,7 @@ impl Default for InvokerOptions {
             per_invocation_memory_limit: None,
             per_invocation_initial_memory: DEFAULT_PER_INVOCATION_INITIAL_MEMORY,
             service_client: ServiceClientOptions::default(),
+            request_claims: None,
             max_awaited_future_depth: 1000,
         }
     }
@@ -910,6 +920,71 @@ impl ServiceClientOptions {
 
     pub fn request_identity_expiration(&self) -> NonZeroFriendlyDuration {
         self.request_identity_expiration
+            .max(NonZeroFriendlyDuration::from_secs_unchecked(1))
+    }
+}
+
+/// # Request claims options
+///
+/// Handlers request claims through the SDK, which needs service protocol V8. Restate answers with a
+/// fresh JWT signed with ML-DSA-44, carrying the invocation id, the service, the handler and, for
+/// virtual objects and workflows, the key. The token has no `aud`, so it can't be used as a request
+/// identity token. The SDK doesn't verify it: application code can.
+///
+/// The key is read when a partition processor becomes leader.
+#[serde_as]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct RequestClaimsOptions {
+    /// # Private key PEM file
+    ///
+    /// A path to a file, such as "/var/secrets/claims-key.pem", which contains exactly one ML-DSA-44
+    /// private key in PKCS#8 PEM format. Such a file can be generated with
+    /// `openssl genpkey -algorithm ML-DSA-44` (OpenSSL 3.5 or newer), and its public key extracted
+    /// with `openssl pkey -in <file> -pubout`.
+    ///
+    /// Since v1.8.2
+    pub private_key_pem_file: PathBuf,
+
+    /// # Expiration leeway
+    ///
+    /// The token's `exp` (expiry) is set to `now + leeway` and its `nbf` (not-before) to
+    /// `now - leeway`, so this value bounds both how long a token remains valid and how much clock
+    /// skew is tolerated. The minimum is 1s and lower values will be automatically clamped.
+    /// Default: 60s.
+    ///
+    /// Since v1.8.2
+    #[serde(default = "default_request_claims_expiration")]
+    expiration: NonZeroFriendlyDuration,
+
+    /// # Public key URL
+    ///
+    /// A URL where you publish the public key, set as the `jku` header of every token so that
+    /// verifiers can find the key. Restate doesn't serve the key itself.
+    ///
+    /// Since v1.8.2
+    #[serde_as(as = "Option<serde_with::DisplayFromStr>")]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key_url: Option<http::Uri>,
+}
+
+fn default_request_claims_expiration() -> NonZeroFriendlyDuration {
+    DEFAULT_REQUEST_IDENTITY_EXPIRATION
+}
+
+impl RequestClaimsOptions {
+    pub fn new(private_key_pem_file: PathBuf) -> Self {
+        Self {
+            private_key_pem_file,
+            expiration: default_request_claims_expiration(),
+            public_key_url: None,
+        }
+    }
+
+    pub fn expiration(&self) -> NonZeroFriendlyDuration {
+        self.expiration
             .max(NonZeroFriendlyDuration::from_secs_unchecked(1))
     }
 }

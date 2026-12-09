@@ -741,6 +741,7 @@ where
                     ),
                     invoker_tx,
                     &config.worker.invoker.service_client,
+                    config.worker.invoker.request_claims.as_ref(),
                     schema,
                     node_ctx.invoker_capacity.action_token_bucket.clone(),
                 )?;

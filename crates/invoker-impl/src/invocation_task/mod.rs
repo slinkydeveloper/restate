@@ -15,6 +15,7 @@ use std::cmp;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,7 @@ use crate::TokenBucket;
 use crate::error::{InvocationMemoryExhausted, InvokerError};
 use crate::fair_channel;
 use crate::metric_definitions::{INVOKER_EAGER_STATE_TRUNCATED, INVOKER_TASK_DURATION};
+use crate::request_claims::RequestClaimsSigner;
 
 // Clippy false positive, might be caused by Bytes contained within HeaderValue.
 // https://github.com/rust-lang/rust/issues/40543#issuecomment-1212981256
@@ -309,6 +311,8 @@ fn new_invoker_body(
 pub(super) struct InvocationTask<DMR> {
     // Shared client
     client: ServiceClient,
+    /// Set when request claims are enabled.
+    request_claims_signer: Option<Arc<RequestClaimsSigner>>,
 
     // Connection params
     invocation_id: InvocationId,
@@ -398,6 +402,7 @@ where
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         client: ServiceClient,
+        request_claims_signer: Option<Arc<RequestClaimsSigner>>,
         invocation_id: InvocationId,
         fencing_token: FencingToken,
         invocation_target: InvocationTarget,
@@ -419,6 +424,7 @@ where
     ) -> Self {
         Self {
             client,
+            request_claims_signer,
             invocation_id,
             fencing_token,
             invocation_target,

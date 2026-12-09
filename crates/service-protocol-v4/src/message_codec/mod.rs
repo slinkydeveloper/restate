@@ -342,6 +342,8 @@ gen_message!(
     ProposeRunCompletionAck Control = 0x0007,
     GetStateEphemeralCommand Control = 0x0200,
     GetStateEphemeralNotification Control = 0x0300,
+    GetRequestClaimsEphemeralCommand Control = 0x0201,
+    GetRequestClaimsEphemeralNotification Control = 0x0301,
 
     Input Command noparse allows_ack = 0x0400,
     Output Command noparse allows_ack = 0x0401,
@@ -400,6 +402,7 @@ impl Message {
         scope: Option<&Scope>,
         limit_key: &LimitKey<ReString>,
         idempotency_key: Option<&ReString>,
+        features: &[proto::Feature],
     ) -> Self {
         Self::Start(proto::StartMessage {
             id,
@@ -420,6 +423,7 @@ impl Message {
                 Some(limit_key.to_string())
             },
             idempotency_key: idempotency_key.map(|value| value.to_string()),
+            features: features.iter().map(|f| i32::from(*f)).collect(),
         })
     }
 
@@ -449,5 +453,28 @@ impl Message {
                 }
             }),
         })
+    }
+
+    /// Ephemeral notification completing [`proto::GetRequestClaimsEphemeralCommandMessage`]:
+    /// the signed JWT, or the failure to sign it.
+    pub fn new_get_request_claims_ephemeral_notification(
+        ephemeral_completion_id: u32,
+        result: Result<String, proto::Failure>,
+    ) -> Self {
+        Self::GetRequestClaimsEphemeralNotification(
+            proto::GetRequestClaimsEphemeralNotificationMessage {
+                ephemeral_completion_id,
+                result: Some(match result {
+                    Ok(jwt) => {
+                        proto::get_request_claims_ephemeral_notification_message::Result::Jwt(jwt)
+                    }
+                    Err(failure) => {
+                        proto::get_request_claims_ephemeral_notification_message::Result::Failure(
+                            failure,
+                        )
+                    }
+                }),
+            },
+        )
     }
 }

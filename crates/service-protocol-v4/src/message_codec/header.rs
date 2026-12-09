@@ -179,6 +179,20 @@ mod tests {
     );
 
     roundtrip_test!(
+        get_request_claims_ephemeral_command,
+        MessageHeader::new(GetRequestClaimsEphemeralCommand, 10),
+        GetRequestClaimsEphemeralCommand,
+        10
+    );
+
+    roundtrip_test!(
+        get_request_claims_ephemeral_notification,
+        MessageHeader::new(GetRequestClaimsEphemeralNotification, 10341),
+        GetRequestClaimsEphemeralNotification,
+        10341
+    );
+
+    roundtrip_test!(
         custom_entry,
         MessageHeader::new(Custom(0xFC00), 10341),
         Custom(0xFC00),

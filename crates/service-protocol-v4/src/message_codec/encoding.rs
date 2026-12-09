@@ -332,6 +332,7 @@ mod tests {
             None,
             &LimitKey::None,
             None,
+            &[proto::Feature::RequestClaims],
         );
 
         let expected_msg_1 = Message::InputCommand(Bytes::from_static(b"123"));
